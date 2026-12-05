@@ -41,7 +41,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useChat } from "@/hooks/useChat";
 import { useConversations } from "@/hooks/useConversations";
-import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
+import { useSpeechRecognition, isOnlyWakeWord } from "@/hooks/useSpeechRecognition";
 import { useTextToSpeech } from "@/hooks/useTextToSpeech";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
@@ -106,7 +106,12 @@ const ChatInterface = ({ fullScreen = false }: ChatInterfaceProps) => {
     speakingSpeed, changeSpeed,
   } = useTextToSpeech();
   
+  const inputRef = useRef(input);
+  inputRef.current = input;
+
   const handleWakeWordDetected = useCallback(() => {
+    setInput("");
+    inputRef.current = "";
     toast({ title: "Hey Vector!", description: t("chat.listening") || "Seni dinliyorum..." });
     if (isSpeaking) stop();
   }, [isSpeaking, stop, t]);
@@ -130,10 +135,14 @@ const ChatInterface = ({ fullScreen = false }: ChatInterfaceProps) => {
 
   const isWakeWordSupported = isSpeechSupported;
 
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const prevDriveModeRef = useRef(false);
+
   useEffect(() => {
-    if (isDriveMode) {
+    if (isDriveMode && !prevDriveModeRef.current) {
       setAutoSpeak(true);
-      const currentLast = messages[messages.length - 1];
+      const currentLast = messagesRef.current[messagesRef.current.length - 1];
       if (currentLast) {
         lastMessageIdRef.current = currentLast.id;
       }
@@ -151,14 +160,15 @@ const ChatInterface = ({ fullScreen = false }: ChatInterfaceProps) => {
         description: "Ekran karartıldı. 'Vektör' diyerek konuşabilirsiniz.",
       });
       speak("Sürüş modu devrede. 'Vektör' diyerek seslenebilirsiniz.");
-    } else {
+    } else if (!isDriveMode && prevDriveModeRef.current) {
       if (wakeLockRef.current) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         wakeLockRef.current.release?.().catch(() => {});
         wakeLockRef.current = null;
       }
     }
-  }, [isDriveMode, isWakeWordEnabled, enableWakeWord, messages, speak]);
+    prevDriveModeRef.current = isDriveMode;
+  }, [isDriveMode, isWakeWordEnabled, enableWakeWord, speak]);
 
   const handleDriveModeTap = () => {
     const now = Date.now();
@@ -178,13 +188,13 @@ const ChatInterface = ({ fullScreen = false }: ChatInterfaceProps) => {
   useEffect(() => { scrollToBottom(); }, [messages]);
 
   useEffect(() => {
-    if (transcript) setInput(transcript);
+    if (transcript && !isOnlyWakeWord(transcript)) {
+      setInput(transcript);
+    }
   }, [transcript]);
 
   const prevListeningRef = useRef(isListening);
-  const inputRef = useRef(input);
   const handleSendRef = useRef<(() => void) | null>(null);
-  inputRef.current = input;
 
   useEffect(() => {
     if (!autoSpeak || isLoading) return;
@@ -388,12 +398,22 @@ const ChatInterface = ({ fullScreen = false }: ChatInterfaceProps) => {
 
   handleSendRef.current = handleSend;
   useEffect(() => {
-    if (prevListeningRef.current && !isListening && inputRef.current.trim()) {
-      const timeout = setTimeout(() => {
-        if (inputRef.current.trim() && handleSendRef.current) handleSendRef.current();
-      }, 300);
-      prevListeningRef.current = isListening;
-      return () => clearTimeout(timeout);
+    if (prevListeningRef.current && !isListening) {
+      const pending = inputRef.current.trim();
+      if (pending && isOnlyWakeWord(pending)) {
+        // Safety shield: never submit bare wake word ("vector"/"vektör") as a chat message
+        setInput("");
+        inputRef.current = "";
+      } else if (pending) {
+        const timeout = setTimeout(() => {
+          const latest = inputRef.current.trim();
+          if (latest && !isOnlyWakeWord(latest) && handleSendRef.current) {
+            handleSendRef.current();
+          }
+        }, 300);
+        prevListeningRef.current = isListening;
+        return () => clearTimeout(timeout);
+      }
     }
     prevListeningRef.current = isListening;
   }, [isListening]);
