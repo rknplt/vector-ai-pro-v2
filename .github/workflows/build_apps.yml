@@ -73,6 +73,13 @@ jobs:
               '        <intent>\n'
               '            <action android:name=\"android.speech.RecognitionService\" />\n'
               '        </intent>\n'
+              '        <intent>\n'
+              '            <action android:name=\"android.media.action.MEDIA_PLAY_FROM_SEARCH\" />\n'
+              '        </intent>\n'
+              '        <package android:name=\"com.spotify.music\" />\n'
+              '        <package android:name=\"com.spotify.lite\" />\n'
+              '        <package android:name=\"com.google.android.apps.youtube.music\" />\n'
+              '        <package android:name=\"com.google.android.youtube\" />\n'
               '    </queries>\n'
           )
           
@@ -82,33 +89,9 @@ jobs:
                   f.write(content)
           "
           
-          # Configure MainActivity to allow audio autoplay without user gesture for assistant & drive mode
-          python3 -c "
-          main_act = 'android/app/src/main/java/com/vectorai/pro/MainActivity.java'
-          code = (
-              'package com.vectorai.pro;\n\n'
-              'import android.os.Bundle;\n'
-              'import android.webkit.WebSettings;\n'
-              'import com.getcapacitor.BridgeActivity;\n\n'
-              'public class MainActivity extends BridgeActivity {\n'
-              '    @Override\n'
-              '    public void onCreate(Bundle savedInstanceState) {\n'
-              '        super.onCreate(savedInstanceState);\n'
-              '        try {\n'
-              '            if (this.bridge != null && this.bridge.getWebView() != null) {\n'
-              '                WebSettings settings = this.bridge.getWebView().getSettings();\n'
-              '                settings.setMediaPlaybackRequiresUserGesture(false);\n'
-              '                settings.setJavaScriptCanOpenWindowsAutomatically(true);\n'
-              '            }\n'
-              '        } catch (Exception e) {\n'
-              '            e.printStackTrace();\n'
-              '        }\n'
-              '    }\n'
-              '}\n'
-          )
-          with open(main_act, 'w') as f:
-              f.write(code)
-          "
+          # Copy custom MainActivity & NativeMediaControlPlugin (Spotify/YouTube auto-play & media keys)
+          cp android-native/MainActivity.java android/app/src/main/java/com/vectorai/pro/MainActivity.java
+          cp android-native/NativeMediaControlPlugin.java android/app/src/main/java/com/vectorai/pro/NativeMediaControlPlugin.java
           
           npx cap sync android
           
@@ -138,15 +121,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         with:
-          tag_name: v2.6.0-release
-          name: "Vector AI Pro v2.6.0 (Kusursuz Vektör Sesli Uyandırma & Komut Algılama)"
+          tag_name: v2.6.1-release
+          name: "Vector AI Pro v2.6.1 (Spotify Otomatik Şarkı Başlatma & Sesli Medya Kontrolü)"
           body: |
-            ## Vector AI Pro v2.6.0 Sürümü Hazır! 🚀
+            ## Vector AI Pro v2.6.1 Sürümü Hazır! 🚀
             
-            - 🎙️ **"Vektör" Yazıp Kapanma Sorunu Kökten Çözüldü:** Android konuşma tanıma motorunun alternatif tahmin dizisini (`["vektör", "vector", ...]`) birleştirerek sohbete "vector" yazması ve dinlemeyi hemen kapatması hatası tamamen giderildi. Artık "Vektör" dediğinizde yalnızca uyanır, zil sesinden hemen sonra temiz bir dinleme oturumu açarak gerçek sorunuzu/komutunuzu bekler.
-            - ⚡ **Sürekli ve Güvenilir Sesli Dinleme (Watchdog):** Android'in sessizlik sonrası mikrofonu sessizce kapatması durumunda dinleyici otomatik olarak canlandırılır; hem "Vektör" -> durakla -> konuş hem de tek nefeste "Vektör hava nasıl?" kullanımı sorunsuz çalışır.
-            - 🚗 **Sürüş Modu Mesaj Döngüsü Düzeltildi:** Yeni mesajlar geldiğinde sürüş modu duyurusunun tekrarlanması ve son yanıtı atlaması engellendi.
-            - 🗣️ **Stüdyo Ses Motoru Korundu:** Microsoft Azure Neural kadın/erkek sesleri hiçbir değişiklik yapılmadan aynen korundu.
+            - 🎵 **Spotify Doğrudan Otomatik Başlatma (Google Asistan Protokolü):** Artık sadece arama ekranı açılıp sizin basmanızı beklemez! Android'in yerleşik `MEDIA_PLAY_FROM_SEARCH` yerel eklentisi ile `"Spotify'da Tarkan Kuzu Kuzu çal"` veya doğrudan `"Sezen Aksu çal"` dediğinizde Spotify şarkıyı bulup **otomatik olarak çalmaya başlar**.
+            - 🎛️ **Sesli Müzik Kontrolü (Sürüş Modu Dostu):** `"Müziği durdur"`, `"Müziği devam ettir"`, `"Sonraki şarkı"`, `"Önceki şarkı"` komutlarıyla ekrana dokunmadan çalan müziği yönetebilirsiniz.
+            - ▶️ **YouTube Music & YouTube Desteği:** `"YouTube Music'te ... çal"` ve `"YouTube'da ... aç"` komutları da yerel medya protokolü ile desteklenir.
+            - 🗣️ **Stüdyo Ses Motoru & Vektör Uyandırma Korundu:** Microsoft Azure Neural ses motoru ve v2.6.0 sesli uyandırma motoru hiçbir bozulma olmadan aynen korundu.
           files: |
             dist-assets/vector-ai-pro.apk
         env:

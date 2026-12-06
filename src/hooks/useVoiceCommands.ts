@@ -1,5 +1,33 @@
 import { useCallback, useRef } from "react";
 import { toast } from "@/hooks/use-toast";
+import { playMediaNative, sendMediaControlNative } from "@/lib/nativeMediaControl";
+
+function cleanMusicQuery(raw: string): string {
+  let q = raw
+    .replace(/\b(?:spotify(?:'?(?:da|de|dan|den|ı|i|yı|yi|a|e))?|youtube\s*music(?:'?(?:te|ta|ten|tan|de|da))?|youtube(?:'?(?:da|de|dan|den|ta|te))?)\b/gi, " ")
+    .replace(/\b(?:lütfen|bana|hadi|hemen|şimdi|bir\s+tane)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // Strip trailing action verbs
+  q = q
+    .replace(/(?:^|\s)(?:çalar\s*mısın|çalsana|çal|açar\s*mısın|açsana|aç|başlatır\s*mısın|başlat|dinletir\s*misin|dinlet|oynatır\s*mısın|oynat)\s*$/gi, "")
+    .trim();
+
+  // Strip trailing media nouns ("şarkısını", "parçasını", "müziğini", etc.)
+  q = q
+    .replace(/(?:^|\s)(?:şarkısını|şarkısı|şarkıyı|şarkı|parçasını|parçası|parçayı|parça|müziğini|müziği|müzik|albümünü|listesini|videosunu|video)\s*$/gi, "")
+    .trim();
+
+  // If only generic filler remains ("bir", "şu", "herhangi bir") treat as empty (resume playback)
+  q = q
+    .replace(/^(?:bir|şu|bu|herhangi\s+bir)$/gi, "")
+    .replace(/^[,.?!:'"\-\s]+|[,.?!:'"\-\s]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return q;
+}
 
 interface VoiceCommandResult {
   handled: boolean;
@@ -480,34 +508,82 @@ export const useVoiceCommands = () => {
       }
     }
 
-    // --- SPOTIFY DIRECT SEARCH & PLAY ---
-    if (/spotify(?:'da|'de)?\s+(.+?)(?:\s+aç|\s+çal|\s+başlat)?$/i.test(normalized)) {
-      const match = normalized.match(/spotify(?:'da|'de)?\s+(.+?)(?:\s+aç|\s+çal|\s+başlat)?$/i);
-      if (match && match[1].trim()) {
-        const query = match[1].trim();
-        const encoded = encodeURIComponent(query);
-        if (isMobileDevice()) {
-          window.location.href = `spotify:search:${encoded}`;
-          setTimeout(() => {
-            window.open(`https://open.spotify.com/search/${encoded}`, "_blank");
-          }, 1500);
-        } else {
-          window.open(`https://open.spotify.com/search/${encoded}`, "_blank");
-        }
-        toast({ title: "🎵 Spotify", description: `"${query}" açılıyor...` });
-        return { handled: true, action: "spotify_play", description: `Spotify'da "${query}" açılıyor...` };
-      }
+    // --- MEDIA PLAYBACK CONTROLS (Pause / Resume / Next / Previous) ---
+    if (/^(?:müziği|şarkıyı|spotify'?ı?|çalmayı|oynatmayı)\s*(?:durdur|duraklat|kapat|kes|sustur)$/i.test(normalized) ||
+        /^(?:durdur|duraklat)\s*(?:müziği|şarkıyı|spotify'?ı?)$/i.test(normalized)) {
+      sendMediaControlNative("pause");
+      toast({ title: "⏸️ Müzik Durduruldu", description: "Oynatma duraklatıldı." });
+      return { handled: true, action: "media_pause", description: "Müzik duraklatıldı" };
+    }
+
+    if (/^(?:müziği|şarkıyı|spotify'?ı?)\s*(?:devam\s*ettir|sürdür|oynat|başlat)$/i.test(normalized) ||
+        /^(?:müziğe|şarkıya)\s*devam\s*et$/i.test(normalized)) {
+      sendMediaControlNative("play");
+      toast({ title: "▶️ Müzik Devam Ediyor", description: "Oynatma sürdürüldü." });
+      return { handled: true, action: "media_play", description: "Müzik devam ettirildi" };
+    }
+
+    if (/^(?:bir\s+)?(?:sonraki|sıradaki|diğer)\s*(?:şarkı|şarkıya|parça|müzik)(?:\s*geç)?$/i.test(normalized) ||
+        /^(?:şarkıyı|bunu|müziği)\s*(?:geç|atla|değiştir)$/i.test(normalized)) {
+      sendMediaControlNative("next");
+      toast({ title: "⏭️ Sonraki Şarkı", description: "Bir sonraki parçaya geçildi." });
+      return { handled: true, action: "media_next", description: "Sonraki şarkıya geçildi" };
+    }
+
+    if (/^(?:bir\s+)?(?:önceki|eski)\s*(?:şarkı|şarkıya|parça|müzik)(?:\s*dön|\s*geç)?$/i.test(normalized) ||
+        /^(?:şarkıyı)\s*(?:geri\s*al|başa\s*sar)$/i.test(normalized)) {
+      sendMediaControlNative("previous");
+      toast({ title: "⏮️ Önceki Şarkı", description: "Önceki parçaya dönüldü." });
+      return { handled: true, action: "media_previous", description: "Önceki şarkıya dönüldü" };
+    }
+
+    // --- SPOTIFY DIRECT AUTO-PLAY (Native MEDIA_PLAY_FROM_SEARCH on Android!) ---
+    const isSpotifyMusicIntent =
+      /spotify/i.test(normalized) &&
+      (/(?:çal|çalar\s*mısın|çalsana|dinlet|oynat|başlat|şarkı|müzik|parça)/i.test(normalized) ||
+       /spotify(?:'?(?:da|de|dan|den))?\s+\S+/i.test(normalized));
+
+    if (isSpotifyMusicIntent && !/^spotify(?:'?ı)?\s*(?:aç|açar\s*mısın|açsana|uygulamasını\s*aç)$/i.test(normalized)) {
+      const query = cleanMusicQuery(text);
+      playMediaNative(query, "spotify");
+      const label = query ? `"${query}" çalınıyor...` : "Müzik başlatılıyor...";
+      toast({ title: "🎵 Spotify", description: label });
+      return { handled: true, action: "spotify_play", description: `Spotify'da ${label}` };
+    }
+
+    // --- YOUTUBE MUSIC DIRECT AUTO-PLAY ---
+    if (/youtube\s*music/i.test(normalized) && !/^youtube\s*music(?:'?i)?\s*(?:aç|açar\s*mısın)$/i.test(normalized)) {
+      const query = cleanMusicQuery(text);
+      playMediaNative(query, "youtube_music");
+      const label = query ? `"${query}" çalınıyor...` : "Müzik başlatılıyor...";
+      toast({ title: "🎵 YouTube Music", description: label });
+      return { handled: true, action: "ytmusic_play", description: `YouTube Music'te ${label}` };
     }
 
     // --- YOUTUBE DIRECT SEARCH & PLAY ---
-    if (/youtube(?:'da|'de)?\s+(.+?)(?:\s+aç|\s+çal|\s+başlat)?$/i.test(normalized)) {
-      const match = normalized.match(/youtube(?:'da|'de)?\s+(.+?)(?:\s+aç|\s+çal|\s+başlat)?$/i);
+    if (/youtube(?:'?(?:da|de|ta|te))?\s+(.+?)(?:\s+aç|\s+çal|\s+başlat|\s+izle)?$/i.test(normalized)) {
+      const match = normalized.match(/youtube(?:'?(?:da|de|ta|te))?\s+(.+?)(?:\s+aç|\s+çal|\s+başlat|\s+izle)?$/i);
       if (match && match[1].trim()) {
-        const query = match[1].trim();
-        const encoded = encodeURIComponent(query);
-        window.open(`https://www.youtube.com/results?search_query=${encoded}`, "_blank");
-        toast({ title: "▶️ YouTube", description: `"${query}" aranıyor...` });
-        return { handled: true, action: "youtube_play", description: `YouTube'da "${query}" aranıyor...` };
+        const query = cleanMusicQuery(match[1].trim()) || match[1].trim();
+        playMediaNative(query, "youtube");
+        toast({ title: "▶️ YouTube", description: `"${query}" açılıyor...` });
+        return { handled: true, action: "youtube_play", description: `YouTube'da "${query}" açılıyor...` };
+      }
+    }
+
+    // --- GENERAL MUSIC / SONG PLAY (Defaults to Spotify Auto-Play on Android) ---
+    if (!/(?:telefon|alarm|zil|kapı|saat|korna)/i.test(normalized)) {
+      const songPlayMatch =
+        text.match(/^(.+?)\s+(?:şarkısını|şarkısı|parçasını|müziğini)\s*(?:çal|çalar\s*mısın|çalsana|aç|açar\s*mısın|oynat|dinlet|başlat)$/i) ||
+        text.match(/^(.+?)\s+(?:çal|çalar\s*mısın|çalsana|dinlet)$/i);
+
+      if (songPlayMatch) {
+        const rawCandidate = songPlayMatch[1].trim();
+        const query = cleanMusicQuery(rawCandidate);
+        playMediaNative(query, "spotify");
+        const label = query ? `"${query}" çalınıyor...` : "Müzik başlatılıyor...";
+        toast({ title: "🎵 Spotify", description: label });
+        return { handled: true, action: "spotify_play", description: `Spotify'da ${label}` };
       }
     }
 
